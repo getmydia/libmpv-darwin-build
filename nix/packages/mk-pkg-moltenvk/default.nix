@@ -34,7 +34,15 @@ let
       name = "${pname}-${lockName}-source-${packagesLock.${lockName}.version}";
       inherit (packagesLock.${lockName}) url sha256;
     };
-  src = fetchSource name;
+  rawSrc = fetchSource name;
+  src = pkgs.runCommand "${pname}-patched-source-${version}" { } ''
+    cp -r ${rawSrc} src
+    chmod -R u+w src
+    cd src
+    patch -p1 <${../../../patches/moltenvk-ios-cmake.patch}
+    cd -
+    cp -r src $out
+  '';
   cereal = fetchSource "moltenvkCereal";
   spirvCross = fetchSource "moltenvkSpirvCross";
   vulkanHeaders = fetchSource "moltenvkVulkanHeaders";
