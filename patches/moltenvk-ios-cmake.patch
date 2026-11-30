@@ -1,6 +1,6 @@
 --- a/Common/CMakeLists.txt
 +++ b/Common/CMakeLists.txt
-@@ -17,18 +17,29 @@
+@@ -17,18 +17,31 @@
  
  find_library(FOUNDATION_LIBRARY Foundation REQUIRED)
  find_library(METAL_LIBRARY Metal REQUIRED)
@@ -18,10 +18,12 @@
 -)
 +if(CMAKE_SYSTEM_NAME STREQUAL "iOS")
 +	find_library(UIKIT_LIBRARY UIKit REQUIRED)
++	find_library(COREGRAPHICS_LIBRARY CoreGraphics REQUIRED)
 +	target_link_libraries(MoltenVK_Common PUBLIC
 +		${FOUNDATION_LIBRARY}
 +		${METAL_LIBRARY}
 +		${UIKIT_LIBRARY}
++		${COREGRAPHICS_LIBRARY}
 +		${IOSURFACE_LIBRARY}
 +		${QUARTZCORE_LIBRARY}
 +	)
