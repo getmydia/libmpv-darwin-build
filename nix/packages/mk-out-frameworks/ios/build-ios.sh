@@ -99,3 +99,15 @@ find ${DEPS} -name "*.dylib" -type f | while read DYLIB; do
         cp --no-preserve=mode "${MPV_MODULE_MAP_PATH}" "${FRAMEWORK_DIR}/Modules/module.modulemap"
     fi
 done
+
+# Verify every @rpath/*.framework/* dependency resolves to a framework we bundled.
+for fw in "${OUTPUT_DIR}"/*.framework; do
+    fw_name=$(basename "${fw}" .framework)
+    for dep in $(otool -L "${fw}/${fw_name}" | tail -n +2 | awk '{print $1}' | grep '^@rpath/' || true); do
+        dep_fw=$(echo "${dep}" | sed -E 's|^@rpath/([^.]+)\.framework/.*|\1|')
+        if [ ! -d "${OUTPUT_DIR}/${dep_fw}.framework" ]; then
+            echo "ERROR: ${fw_name}.framework references missing bundled framework: ${dep}" >&2
+            exit 1
+        fi
+    done
+done

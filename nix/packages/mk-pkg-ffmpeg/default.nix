@@ -24,8 +24,13 @@ let
       flavor
       ;
   };
+  hdr = import ../../utils/constants/hdr.nix;
   nativeFile = callPackage ../../utils/native-file/default.nix { };
-  crossFile = callPackage ../../utils/cross-file/default.nix { };
+  crossFile = callPackage ../../utils/cross-file/default.nix (
+    pkgs.lib.optionalAttrs (flavor == flavors.hdr) {
+      minVersion = hdr.minVersionForOs os;
+    }
+  );
   mbedtls = callPackage ../mk-pkg-mbedtls/default.nix { };
   dav1d = callPackage ../mk-pkg-dav1d/default.nix { };
   libxml2 = callPackage ../mk-pkg-libxml2/default.nix { };
