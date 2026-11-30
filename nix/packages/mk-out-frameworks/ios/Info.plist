@@ -12,5 +12,9 @@
       <string>1.0</string>
       <key>MinimumOSVersion</key>
       <string>${MIN_OS_VERSION}</string>
+      <key>CFBundleSupportedPlatforms</key>
+      <array>
+         <string>${SUPPORTED_PLATFORM}</string>
+      </array>
    </dict>
 </plist>

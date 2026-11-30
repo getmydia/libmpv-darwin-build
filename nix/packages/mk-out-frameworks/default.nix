@@ -82,6 +82,11 @@ pkgs.stdenvNoCC.mkDerivation {
       ${buildMacOSScript}
     elif [ ${os} == ${oses.ios} ] || [ ${os} == ${oses.iossimulator} ]; then
       export INFO_PLIST_PATH=${./ios/Info.plist}
+      if [ ${os} == ${oses.ios} ]; then
+        export SUPPORTED_PLATFORM=iPhoneOS
+      else
+        export SUPPORTED_PLATFORM=iPhoneSimulator
+      fi
       ${buildIOSScript}
     else
       echo "Error: Unsupported os ${os}"
