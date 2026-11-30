@@ -39,6 +39,9 @@ let
         unzip ${libpngPatch} -d libpng-patch
         rsync -a libpng-patch/libpng-*/ $src/
 
+        # Xcode 16.4+ / iOS 18+ SDKs removed Carbon's <fp.h>; use <math.h>
+        sed -i 's|# *include <fp\.h>|#      include <math.h>|' $src/pngpriv.h
+
         cp -r $src $out
       '';
 in
