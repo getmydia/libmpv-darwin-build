@@ -12,17 +12,21 @@ on:
       - "*"
   workflow_dispatch:
 
-# This fork (getmydia/libmpv-darwin-build) builds and releases only the
-# `video-hdr` variant for macOS. The upstream variants are still built by a
-# plain `make` without TARGET.
-env:
-  TARGET: mk-out-archive-xcframeworks-macos-universal-video-hdr
+# This fork (getmydia/libmpv-darwin-build) builds and releases the `video-hdr`
+# variant for macOS and iOS. The upstream variants are still built by a plain
+# `make` without TARGET.
 
 jobs:
   ci:
-    name: ci
+    name: build (${{ matrix.platform }})
     # https://github.com/actions/runner-images/blob/main/images/macos/macos-15-arm64-Readme.md
     runs-on: macos-15
+    strategy:
+      fail-fast: false
+      matrix:
+        platform:
+          - macos
+          - ios
     permissions:
       contents: write
     steps:
@@ -75,12 +79,14 @@ jobs:
         env:
           XCODE_PATH: ${{ steps.xcode_path.outputs.xcode_path }}
           VERSION: ${{ steps.version.outputs.version }}
+          TARGET: mk-out-archive-xcframeworks-${{ matrix.platform }}-universal-video-hdr
         run: |
           nix develop -c make XCODE_PATH=${XCODE_PATH} VERSION=${VERSION} TARGET=${TARGET}
 
       # MoltenVK must be linked directly (no Vulkan loader), and every
       # framework may only depend on the system or on its sibling frameworks.
-      - name: Verify video-hdr frameworks
+      - name: Verify macOS video-hdr frameworks
+        if: matrix.platform == 'macos'
         run: |
           # no pipefail: `grep -q` closing the pipe early must not fail a check
           set -eu
@@ -105,16 +111,12 @@ jobs:
           done
 
           MPV=$(echo Mpv.xcframework/macos-*/Mpv.framework/Versions/A/Mpv)
-          # positive control: the dependency filter above really sees Mpv's
-          # dependency lines, so it cannot pass vacuously
           DEPS=$(otool -L "${MPV}" | grep -c -E '^[[:space:]]+@rpath/(Placebo|MoltenVK|Avcodec)\.framework/' || true)
           if [ "${DEPS}" -lt 3 ]; then
             echo "dependency lines of Mpv not matched (${DEPS})"
             exit 1
           fi
 
-          # VP9 must not use VideoToolbox (FFmpeg ticket #9599), as in
-          # video-default, and the other VideoToolbox hwaccels must be on
           AVCODEC=$(echo Avcodec.xcframework/macos-*/Avcodec.framework/Versions/A/Avcodec)
           strings "${AVCODEC}" | grep -o -- '--enable-hwaccel=[a-z0-9_]*' | sort -u
           strings "${AVCODEC}" | grep -q -- '--enable-hwaccel=hevc_videotoolbox'
@@ -132,24 +134,86 @@ jobs:
           nm -m Placebo.xcframework/macos-*/Placebo.framework/Versions/A/Placebo | grep -q '(from MoltenVK)'
           strings "${MPV}" | grep -E '^mpv ' | sort -u
 
+      - name: Verify iOS video-hdr frameworks
+        if: matrix.platform == 'ios'
+        run: |
+          set -eu
+          DIR=$(mktemp -d)
+          tar -xzf result/libmpv-xcframeworks_*_ios-universal-video-hdr.tar.gz -C "${DIR}"
+          cd "${DIR}"/*/
+
+          for NAME in Mpv Placebo MoltenVK Avcodec; do
+            test -d "${NAME}.xcframework" || { echo "missing ${NAME}.xcframework"; exit 1; }
+            test -d "${NAME}.xcframework/ios-arm64" || { echo "missing ios-arm64 in ${NAME}"; exit 1; }
+            test -d "${NAME}.xcframework/ios-arm64_x86_64-simulator" || { echo "missing simulator slice in ${NAME}"; exit 1; }
+          done
+
+          for SLICE in ios-arm64 ios-arm64_x86_64-simulator; do
+            for BIN in */${SLICE}/*.framework/*; do
+              [ -f "${BIN}" ] || continue
+              case "$(basename "${BIN}")" in
+                Info.plist) continue ;;
+              esac
+              echo "== ${BIN}"
+              lipo -archs "${BIN}"
+              otool -L "${BIN}"
+              if otool -L "${BIN}" | grep -E '^[[:space:]]' | grep -v -E '^[[:space:]]+(/usr/lib/|/System/Library/|@rpath/[A-Za-z0-9_]+\.framework/)'; then
+                echo "unexpected dependency in ${BIN}"
+                exit 1
+              fi
+            done
+
+            MPV="Mpv.xcframework/${SLICE}/Mpv.framework/Mpv"
+            DEPS=$(otool -L "${MPV}" | grep -c -E '^[[:space:]]+@rpath/(Placebo|MoltenVK|Avcodec)\.framework/' || true)
+            if [ "${DEPS}" -lt 3 ]; then
+              echo "dependency lines of ${MPV} not matched (${DEPS})"
+              exit 1
+            fi
+            if otool -L "${MPV}" | grep -i vulkan; then
+              echo "${MPV} links a Vulkan loader"
+              exit 1
+            fi
+            nm -m "${MPV}" | grep '_vkCreateMetalSurfaceEXT'
+            nm -m "${MPV}" | grep -q '(undefined) external _vkCreateMetalSurfaceEXT (from MoltenVK)'
+            nm -gU "MoltenVK.xcframework/${SLICE}/MoltenVK.framework/MoltenVK" | grep -q '_vkCreateMetalSurfaceEXT$'
+            nm -m "Placebo.xcframework/${SLICE}/Placebo.framework/Placebo" | grep -q '(from MoltenVK)'
+            strings "${MPV}" | grep -q 'moltenvk'
+
+            AVCODEC="Avcodec.xcframework/${SLICE}/Avcodec.framework/Avcodec"
+            strings "${AVCODEC}" | grep -q -- '--enable-hwaccel=hevc_videotoolbox'
+            if strings "${AVCODEC}" | grep 'vp9_videotoolbox'; then
+              echo "${AVCODEC} enables the vp9_videotoolbox hwaccel"
+              exit 1
+            fi
+          done
+
       - name: Upload artifacts
         uses: actions/upload-artifact@v7
         with:
-          name: libmpv-macos-universal-video-hdr
+          name: libmpv-${{ matrix.platform }}-universal-video-hdr
           if-no-files-found: error
           path: |
             result/*.tar.gz
             result/*.zip
 
-      # The smoke test (smoke/run.sh) is a manual release step: on these
-      # runners mpv crashes in Apple's paravirtual GPU driver on the first
-      # frame. See "Releasing" in the README.
+  release:
+    name: release
+    needs: [ci]
+    if: startsWith(github.ref, 'refs/tags/')
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v7
+        with:
+          pattern: libmpv-*-universal-video-hdr
+          merge-multiple: true
+          path: artifacts
 
       - name: Release
         uses: softprops/action-gh-release@v3
-        if: startsWith(github.ref, 'refs/tags/')
         with:
           fail_on_unmatched_files: true
           files: |
-            result/*.tar.gz
-            result/*.zip
+            artifacts/*.tar.gz
+            artifacts/*.zip

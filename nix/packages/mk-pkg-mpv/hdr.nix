@@ -1,10 +1,12 @@
-# mpv for the `hdr` flavor (macOS, video): `video-default`'s mpv plus
-# `vo=gpu-next` on Vulkan (`gpu-context=macvk`), rendered by libplacebo on
-# MoltenVK, with VideoToolbox decoding into it (`videotoolbox-pl`).
+# mpv for the `hdr` flavor (macOS and iOS/iOS Simulator, video):
+# - macOS: `vo=gpu-next` on Vulkan (`gpu-context=macvk`), rendered by libplacebo
+#   on MoltenVK, with VideoToolbox (`videotoolbox-pl`) and Swift `mac_common`.
+# - iOS / iOS Simulator: `vo=gpu-next` on Vulkan (`gpu-context=moltenvk`,
+#   taking a `CAMetalLayer *` via `--wid`), rendered by libplacebo on MoltenVK,
+#   with VideoToolbox (`videotoolbox-pl`) and AudioUnit audio.
 #
-# It builds a newer mpv than the other flavors (see packages.lock.nix), whose
-# options differ, hence its own file. The OpenGL path of `video-default`
-# (`gl-cocoa`, `videotoolbox-gl`, the render API) stays enabled.
+# Both targets keep the OpenGL render API path enabled as fallback (`gl-cocoa`
+# + `videotoolbox-gl` on macOS, `ios-gl` on iOS).
 {
   pkgs ? import ../../utils/default/pkgs.nix,
   os ? import ../../utils/default/os.nix,
@@ -23,6 +25,8 @@ let
   archs = import ../../utils/constants/archs.nix;
   hdr = import ../../utils/constants/hdr.nix;
   flavor = flavors.hdr;
+  isMacos = os == oses.macos;
+  isIos = os == oses.ios || os == oses.iossimulator;
   callPackage = pkgs.lib.callPackageWith {
     inherit
       pkgs
@@ -34,7 +38,7 @@ let
   };
   nativeFile = callPackage ../../utils/native-file/default.nix { };
   crossFile = callPackage ../../utils/cross-file/default.nix {
-    minVersion = hdr.macosMinVersion;
+    minVersion = hdr.minVersionForOs os;
   };
   xctoolchainLipo = callPackage ../../utils/xctoolchain/lipo.nix { };
   xctoolchainInstallNameTool = callPackage ../../utils/xctoolchain/install-name-tool.nix { };
@@ -58,6 +62,8 @@ let
     )
     + "-apple-macos${hdr.macosMinVersion}";
 
+  # Keep `xcrun` off PATH on iOS so mpv's `TOOLS/macos-sdk-version.py` does not
+  # query the macOS SDK and inject `-isysroot MacOSX.sdk` into iOS link flags.
   nativeBuildInputs = [
     pkgs.meson
     pkgs.ninja
@@ -66,22 +72,21 @@ let
     xctoolchainLipo
     xctoolchainInstallNameTool
     xctoolchainOtool
-    xctoolchainXcrun
-  ];
+  ] ++ pkgs.lib.optionals isMacos [ xctoolchainXcrun ];
 
   pname = import ../../utils/name/package.nix name;
   src = callPackage ../../utils/fetch-tarball/default.nix {
     name = "${pname}-source-${version}";
     inherit (packageLock) url sha256;
   };
-  # mpv-mac-wid-embed.patch: with `--wid` set to the address of an NSView, the
-  # mac video output (`gpu-context=macvk`) adds its view inside that host view
-  # instead of opening a window. smoke/run.sh checks it.
+  # mpv-mac-wid-embed.patch: macOS `--wid` NSView embedding (`gpu-context=macvk`).
+  # mpv-ios-moltenvk.patch: iOS `--wid` CAMetalLayer Vulkan context (`gpu-context=moltenvk`).
   patchedSource = pkgs.runCommand "${pname}-patched-source-${variant}-${flavor}-${version}" { } ''
     cp -r ${src} src
     chmod -R u+w src
     cd src
     patch -p1 <${../../../patches/mpv-mac-wid-embed.patch}
+    patch -p1 <${../../../patches/mpv-ios-moltenvk.patch}
     cd -
     cp -r src $out
   '';
@@ -93,8 +98,8 @@ let
 in
 
 assert pkgs.lib.assertMsg (
-  os == oses.macos && variant == variants.video
-) "the hdr flavor of mpv is macOS video only";
+  (isMacos || isIos) && variant == variants.video
+) "the hdr flavor of mpv is Apple video (macOS/iOS) only";
 
 pkgs.stdenvNoCC.mkDerivation {
   name = "${pname}-${os}-${arch}-${variant}-${flavor}-${version}";
@@ -134,19 +139,22 @@ pkgs.stdenvNoCC.mkDerivation {
       -Duchardet=enabled # uchardet support
       -Dzlib=enabled # zlib
 
-      # audio output features
-      -Dcoreaudio=enabled # CoreAudio audio output
-
-      # video output features
-      -Dcocoa=enabled # Cocoa
+      # video output & hwaccel features common to macOS and iOS
       -Dgl=enabled # OpenGL context support
-      -Dgl-cocoa=enabled # OpenGL Cocoa backend
       -Dplain-gl=enabled # OpenGL without platform-specific code (render API)
-      -Dvulkan=enabled # Vulkan context support (macvk with Swift below)
-
-      # hwaccel features
-      -Dvideotoolbox-gl=enabled # Videotoolbox with OpenGL
+      -Dvulkan=enabled # Vulkan context support (macvk on macOS, moltenvk on iOS)
       -Dvideotoolbox-pl=enabled # Videotoolbox with libplacebo
+    )
+  ''
+  + pkgs.lib.optionalString isMacos ''
+    OPTIONS+=(
+      # audio output
+      -Dcoreaudio=enabled
+
+      # macOS video & hwaccel
+      -Dcocoa=enabled
+      -Dgl-cocoa=enabled
+      -Dvideotoolbox-gl=enabled
 
       # macOS features
       -Dmacos-10-15-4-features=enabled
@@ -156,7 +164,17 @@ pkgs.stdenvNoCC.mkDerivation {
       -Dswift-build=enabled # mac_common.swift, needed by gpu-context=macvk
       "-Dswift-flags=-target ${swiftTarget} -module-cache-path $TMPDIR/swift-module-cache"
     )
+  ''
+  + pkgs.lib.optionalString isIos ''
+    OPTIONS+=(
+      # iOS audio output
+      -Daudiounit=enabled
 
+      # iOS OpenGL ES fallback interop
+      -Dios-gl=enabled
+    )
+  ''
+  + ''
     meson setup build $src \
       --native-file ${nativeFile} \
       --cross-file ${crossFile} \

@@ -1,5 +1,6 @@
 # Whether a flavor is built for a given os and variant. Every flavor is built
-# everywhere except `hdr`, which exists for macOS video only.
+# everywhere except `hdr`, which exists for Apple video targets (macOS, iOS,
+# and iOS Simulator).
 {
   os,
   variant,
@@ -12,4 +13,8 @@ let
   variants = import ../constants/variants.nix;
 in
 
-flavor != flavors.hdr || (os == oses.macos && variant == variants.video)
+flavor != flavors.hdr
+|| (
+  variant == variants.video
+  && (os == oses.macos || os == oses.ios || os == oses.iossimulator)
+)

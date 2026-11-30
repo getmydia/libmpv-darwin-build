@@ -17,7 +17,7 @@ let
 
   callPackage = pkgs.lib.callPackageWith { inherit pkgs os arch; };
   cmakeFlags = callPackage ../../utils/cmake-flags/default.nix {
-    minVersion = hdr.macosMinVersion;
+    minVersion = hdr.minVersionForOs os;
   };
 
   pname = import ../../utils/name/package.nix name;

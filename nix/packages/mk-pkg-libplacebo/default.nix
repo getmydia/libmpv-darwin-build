@@ -17,7 +17,7 @@ let
   callPackage = pkgs.lib.callPackageWith { inherit pkgs os arch; };
   nativeFile = callPackage ../../utils/native-file/default.nix { };
   crossFile = callPackage ../../utils/cross-file/default.nix {
-    minVersion = hdr.macosMinVersion;
+    minVersion = hdr.minVersionForOs os;
   };
   # meson runs `lipo` from $PATH on the libraries pkg-config names
   xctoolchainLipo = callPackage ../../utils/xctoolchain/lipo.nix { };

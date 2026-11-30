@@ -1,6 +1,6 @@
 # CMake flags that cross-compile for `os`/`arch` with the toolchain of Xcode.app,
-# the CMake counterpart of ../cross-file. macOS only for now: the packages
-# built with CMake are those of the `hdr` flavor.
+# the CMake counterpart of ../cross-file. Used by the CMake packages of the
+# `hdr` flavor (MoltenVK and shaderc) on macOS, iOS, and iOS Simulator.
 {
   pkgs ? import ../default/pkgs.nix,
   os ? import ../default/os.nix,
@@ -12,7 +12,15 @@ let
   oses = import ../constants/oses.nix;
   archs = import ../constants/archs.nix;
   xctoolchain = "${pkgs.darwin.xcode}/Contents/Developer/Toolchains/XcodeDefault.xctoolchain/usr/bin";
-  sdk = "${pkgs.darwin.xcode}/Contents/Developer/Platforms/MacOSX.platform/Developer/SDKs/MacOSX.sdk";
+  sdk =
+    if os == oses.macos then
+      "${pkgs.darwin.xcode}/Contents/Developer/Platforms/MacOSX.platform/Developer/SDKs/MacOSX.sdk"
+    else if os == oses.ios then
+      "${pkgs.darwin.xcode}/Contents/Developer/Platforms/iPhoneOS.platform/Developer/SDKs/iPhoneOS.sdk"
+    else if os == oses.iossimulator then
+      "${pkgs.darwin.xcode}/Contents/Developer/Platforms/iPhoneSimulator.platform/Developer/SDKs/iPhoneSimulator.sdk"
+    else
+      abort "cmake-flags: os ${os} is not supported";
   cmakeArch =
     if arch == archs.arm64 then
       "arm64"
@@ -20,9 +28,8 @@ let
       "x86_64"
     else
       abort "Arch ${arch} is not supported";
+  isIos = os == oses.ios || os == oses.iossimulator;
 in
-
-assert pkgs.lib.assertMsg (os == oses.macos) "cmake-flags: os ${os} is not supported";
 
 [
   "-DCMAKE_BUILD_TYPE=Release"
@@ -41,4 +48,8 @@ assert pkgs.lib.assertMsg (os == oses.macos) "cmake-flags: os ${os} is not suppo
   "-DCMAKE_INSTALL_NAME_TOOL=${xctoolchain}/install_name_tool"
   "-DCMAKE_OTOOL=${xctoolchain}/otool"
   "-DCMAKE_INSTALL_LIBDIR=lib"
+]
+++ pkgs.lib.optionals isIos [
+  "-DCMAKE_SYSTEM_NAME=iOS"
+  "-DCMAKE_TRY_COMPILE_TARGET_TYPE=STATIC_LIBRARY"
 ]

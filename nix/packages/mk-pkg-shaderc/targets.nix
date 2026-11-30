@@ -1,1 +1,1 @@
-import ../../utils/targets/pkgs-macos.nix
+import ../../utils/targets/pkgs.nix

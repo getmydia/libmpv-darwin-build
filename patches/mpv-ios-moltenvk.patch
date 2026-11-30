@@ -1,0 +1,186 @@
+diff --git a/meson.build b/meson.build
+index 1111111..2222222 100644
+--- a/meson.build
++++ b/meson.build
+@@ -855,6 +855,7 @@ audiounit = {
+ }
+ features += {'audiounit': audiounit['deps'].found() and audiounit['symbol']}
+ if features['audiounit']
++    add_languages('objc', native: false)
+     dependencies += audiounit['deps']
+     sources += files('audio/out/ao_audiounit.m')
+ endif
+@@ -1693,6 +1694,13 @@ if features['cocoa'] and features['vulkan'] and features['swift']
+                            'video/out/mac/metal_layer.swift')
+     sources += files('video/out/vulkan/context_mac.m')
+ endif
++ios_moltenvk = darwin and features['vulkan'] and not features['cocoa']
++features += {'ios-moltenvk': ios_moltenvk}
++if features['ios-moltenvk']
++    add_languages('objc', native: false)
++    dependencies += dependency('appleframeworks', modules: ['QuartzCore', 'Metal', 'Foundation'])
++    sources += files('video/out/vulkan/context_moltenvk.m')
++endif
+ 
+ macos_media_player = get_option('macos-media-player').require(
+     features['swift'],
+diff --git a/video/out/gpu/context.c b/video/out/gpu/context.c
+index 1111111..2222222 100644
+--- a/video/out/gpu/context.c
++++ b/video/out/gpu/context.c
+@@ -50,6 +50,7 @@ extern const struct ra_ctx_fns ra_ctx_vulkan_xlib;
+ extern const struct ra_ctx_fns ra_ctx_vulkan_android;
+ extern const struct ra_ctx_fns ra_ctx_vulkan_display;
+ extern const struct ra_ctx_fns ra_ctx_vulkan_mac;
++extern const struct ra_ctx_fns ra_ctx_vulkan_moltenvk;
+ 
+ /* Direct3D 11 */
+ extern const struct ra_ctx_fns ra_ctx_d3d11;
+@@ -96,6 +97,9 @@ static const struct ra_ctx_fns *const contexts[] = {
+ #if HAVE_COCOA && HAVE_SWIFT
+     &ra_ctx_vulkan_mac,
+ #endif
++#if HAVE_IOS_MOLTENVK
++    &ra_ctx_vulkan_moltenvk,
++#endif
+ #endif
+ 
+ // OpenGL contexts:
+diff --git a/video/out/vulkan/context_moltenvk.m b/video/out/vulkan/context_moltenvk.m
+new file mode 100644
+index 0000000..1111111
+--- /dev/null
++++ b/video/out/vulkan/context_moltenvk.m
+@@ -0,0 +1,128 @@
++/*
++ * This file is part of mpv.
++ *
++ * mpv is free software; you can redistribute it and/or
++ * modify it under the terms of the GNU Lesser General Public
++ * License as published by the Free Software Foundation; either
++ * version 2.1 of the License, or (at your option) any later version.
++ *
++ * mpv is distributed in the hope that it will be useful,
++ * but WITHOUT ANY WARRANTY; without even the implied warranty of
++ * MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
++ * GNU Lesser General Public License for more details.
++ *
++ * You should have received a copy of the GNU Lesser General Public
++ * License along with mpv.  If not, see <http://www.gnu.org/licenses/>.
++ */
++
++#import <QuartzCore/QuartzCore.h>
++#import <QuartzCore/CAMetalLayer.h>
++
++#include "video/out/gpu/context.h"
++#include "common.h"
++#include "context.h"
++#include "utils.h"
++
++struct priv {
++    struct mpvk_ctx vk;
++    CAMetalLayer *layer;
++    int last_w;
++    int last_h;
++};
++
++static void moltenvk_surface_size(struct priv *p, int *w, int *h)
++{
++    CGSize size = p->layer.drawableSize;
++    if (size.width <= 0 || size.height <= 0) {
++        CGFloat scale = p->layer.contentsScale > 0 ? p->layer.contentsScale : 1.0;
++        size = CGSizeMake(p->layer.bounds.size.width * scale,
++                          p->layer.bounds.size.height * scale);
++    }
++    *w = size.width >= 1.0 ? (int)size.width : 1;
++    *h = size.height >= 1.0 ? (int)size.height : 1;
++}
++
++static bool moltenvk_resize(struct ra_ctx *ctx)
++{
++    struct priv *p = ctx->priv;
++    int w = 0, h = 0;
++    moltenvk_surface_size(p, &w, &h);
++    p->last_w = w;
++    p->last_h = h;
++    return ra_vk_ctx_resize(ctx, w, h);
++}
++
++static void moltenvk_uninit(struct ra_ctx *ctx)
++{
++    struct priv *p = ctx->priv;
++    ra_vk_ctx_uninit(ctx);
++    mpvk_uninit(&p->vk);
++}
++
++static bool moltenvk_init(struct ra_ctx *ctx)
++{
++    struct priv *p = ctx->priv = talloc_zero(ctx, struct priv);
++    struct mpvk_ctx *vk = &p->vk;
++    int msgl = ctx->opts.probing ? MSGL_V : MSGL_ERR;
++
++    if (!ctx->vo->opts->WinID) {
++        MP_MSG(ctx, msgl, "No CAMetalLayer (wid) provided for moltenvk context\n");
++        goto error;
++    }
++
++    p->layer = (CAMetalLayer *)(void *)(intptr_t)ctx->vo->opts->WinID;
++
++    if (!mpvk_init(vk, ctx, VK_EXT_METAL_SURFACE_EXTENSION_NAME))
++        goto error;
++
++    VkMetalSurfaceCreateInfoEXT info = {
++        .sType = VK_STRUCTURE_TYPE_METAL_SURFACE_CREATE_INFO_EXT,
++        .pNext = NULL,
++        .flags = 0,
++        .pLayer = p->layer,
++    };
++
++    struct ra_ctx_params params = { 0 };
++
++    VkInstance inst = vk->vkinst->instance;
++    VkResult res = vkCreateMetalSurfaceEXT(inst, &info, NULL, &vk->surface);
++    if (res != VK_SUCCESS) {
++        MP_MSG(ctx, msgl, "Failed creating metal surface\n");
++        goto error;
++    }
++
++    if (!ra_vk_ctx_init(ctx, vk, params, VK_PRESENT_MODE_FIFO_KHR))
++        goto error;
++
++    return true;
++error:
++    moltenvk_uninit(ctx);
++    return false;
++}
++
++static bool moltenvk_reconfig(struct ra_ctx *ctx)
++{
++    return moltenvk_resize(ctx);
++}
++
++static int moltenvk_control(struct ra_ctx *ctx, int *events, int request, void *arg)
++{
++    struct priv *p = ctx->priv;
++    if (request == VOCTRL_CHECK_EVENTS) {
++        int w = 0, h = 0;
++        moltenvk_surface_size(p, &w, &h);
++        if (w != p->last_w || h != p->last_h) {
++            *events |= VO_EVENT_RESIZE;
++            if (!moltenvk_resize(ctx))
++                return VO_ERROR;
++        }
++        return VO_TRUE;
++    }
++    return VO_NOTIMPL;
++}
++
++const struct ra_ctx_fns ra_ctx_vulkan_moltenvk = {
++    .type           = "vulkan",
++    .name           = "moltenvk",
++    .description    = "iOS/Vulkan (via MoltenVK)",
++    .reconfig       = moltenvk_reconfig,
++    .control        = moltenvk_control,
++    .init           = moltenvk_init,
++    .uninit         = moltenvk_uninit,
++};
