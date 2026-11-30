@@ -1,8 +1,6 @@
-diff --git a/Common/CMakeLists.txt b/Common/CMakeLists.txt
-index 1111111..2222222 100644
 --- a/Common/CMakeLists.txt
 +++ b/Common/CMakeLists.txt
-@@ -17,17 +17,27 @@ target_include_directories(MoltenVK_Common PUBLIC "${CMAKE_CURRENT_SOURCE_DIR}")
+@@ -17,18 +17,29 @@
  
  find_library(FOUNDATION_LIBRARY Foundation REQUIRED)
  find_library(METAL_LIBRARY Metal REQUIRED)
@@ -41,3 +39,4 @@ index 1111111..2222222 100644
 +endif()
  
  ################################################################################
+ # Compiler options
