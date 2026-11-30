@@ -21,10 +21,16 @@ let
   ];
 
   pname = import ../../utils/name/package.nix name;
-  src = callPackage ../../utils/fetch-tarball/default.nix {
+  rawSrc = callPackage ../../utils/fetch-tarball/default.nix {
     name = "${pname}-source-${version}";
     inherit (packageLock) url sha256;
   };
+  src = pkgs.runCommand "${pname}-apple-sincosf-${version}" { } ''
+    cp -r ${rawSrc} src
+    chmod -R u+w src
+    sed -i 's|\bsincosf (|__sincosf (|g' src/src/OT/glyf/VarCompositeGlyph.hh
+    cp -r src $out
+  '';
   patchedSource = callPackage ../../utils/patch-shebangs/default.nix {
     name = "${pname}-patched-source-${version}";
     inherit src;
