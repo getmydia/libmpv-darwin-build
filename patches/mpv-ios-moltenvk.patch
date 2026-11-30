@@ -51,7 +51,7 @@ new file mode 100644
 index 0000000..1111111
 --- /dev/null
 +++ b/video/out/vulkan/context_moltenvk.m
-@@ -0,0 +1,134 @@
+@@ -0,0 +1,136 @@
 +/*
 + * This file is part of mpv.
 + *
