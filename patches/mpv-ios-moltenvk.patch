@@ -51,7 +51,7 @@ new file mode 100644
 index 0000000..1111111
 --- /dev/null
 +++ b/video/out/vulkan/context_moltenvk.m
-@@ -0,0 +1,128 @@
+@@ -0,0 +1,134 @@
 +/*
 + * This file is part of mpv.
 + *
@@ -69,8 +69,12 @@ index 0000000..1111111
 + * License along with mpv.  If not, see <http://www.gnu.org/licenses/>.
 + */
 +
++#define VK_USE_PLATFORM_METAL_EXT
++
 +#import <QuartzCore/QuartzCore.h>
 +#import <QuartzCore/CAMetalLayer.h>
++#include <vulkan/vulkan.h>
++#include <vulkan/vulkan_metal.h>
 +
 +#include "video/out/gpu/context.h"
 +#include "common.h"
